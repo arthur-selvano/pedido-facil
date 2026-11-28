@@ -14,12 +14,16 @@ export default function MenuManagementPage() {
   const [categoryName, setCategoryName] = useState("");
   const [catError, setCatError] = useState("");
   const [savingCategory, setSavingCategory] = useState(false);
+  const [editingCatId, setEditingCatId] = useState(null);
+  const [editingCatName, setEditingCatName] = useState("");
 
   const [productName, setProductName] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [addons, setAddons] = useState([]);
   const [prodError, setProdError] = useState("");
   const [savingProduct, setSavingProduct] = useState(false);
 
@@ -32,6 +36,8 @@ export default function MenuManagementPage() {
   const [editDescription, setEditDescription] = useState("");
   const [editPrice, setEditPrice] = useState("");
   const [editImageUrl, setEditImageUrl] = useState("");
+  const [uploadingEditImage, setUploadingEditImage] = useState(false);
+  const [editAddons, setEditAddons] = useState([]);
   const [editError, setEditError] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -101,6 +107,89 @@ export default function MenuManagementPage() {
     }
   }
 
+  async function handleRenameCategory(catId) {
+    if (!editingCatName.trim()) return;
+    setCatError("");
+    try {
+      const res = await fetch(`/api/categories/${catId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editingCatName.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCatError(data.error || "Erro ao renomear categoria.");
+        return;
+      }
+      setCategories((prev) =>
+        prev.map((c) =>
+          c.id === catId ? { ...c, name: data.category.name } : c,
+        ),
+      );
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.category_id === catId
+            ? { ...p, category_name: data.category.name }
+            : p,
+        ),
+      );
+      setEditingCatId(null);
+      setEditingCatName("");
+    } catch {
+      setCatError("Erro de conexão ao renomear categoria.");
+    }
+  }
+
+  async function handleDeleteCategory(cat) {
+    if (!confirm(`Deseja excluir a categoria "${cat.name}"?`)) return;
+    setCatError("");
+    try {
+      const res = await fetch(`/api/categories/${cat.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCatError(data.error || "Não foi possível excluir a categoria.");
+        return;
+      }
+      const next = categories.filter((c) => c.id !== cat.id);
+      setCategories(next);
+      if (String(cat.id) === String(categoryId)) {
+        setCategoryId(next[0] ? String(next[0].id) : "");
+      }
+    } catch {
+      setCatError("Erro de conexão ao excluir categoria.");
+    }
+  }
+
+  async function handleUploadFile(file, target) {
+    if (!file) return;
+    const setBusy = target === "edit" ? setUploadingEditImage : setUploadingImage;
+    const setUrl = target === "edit" ? setEditImageUrl : setImageUrl;
+    const setErr = target === "edit" ? setEditError : setProdError;
+
+    setBusy(true);
+    setErr("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErr(data.error || "Não foi possível enviar a foto.");
+        return;
+      }
+      setUrl(data.url);
+    } catch {
+      setErr("Erro de conexão ao enviar imagem.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCreateProduct(e) {
     e.preventDefault();
     setProdError("");
@@ -116,6 +205,9 @@ export default function MenuManagementPage() {
           description,
           price: Number(price),
           image_url: imageUrl,
+          addons: addons
+            .filter((a) => a.name.trim())
+            .map((a) => ({ name: a.name.trim(), price: Number(a.price || 0) })),
         }),
       });
 
@@ -146,6 +238,7 @@ export default function MenuManagementPage() {
       setDescription("");
       setPrice("");
       setImageUrl("");
+      setAddons([]);
     } catch {
       setProdError("Erro de conexão com o servidor.");
     } finally {
@@ -193,6 +286,14 @@ export default function MenuManagementPage() {
     setEditDescription(product.description || "");
     setEditPrice(String(product.price ?? ""));
     setEditImageUrl(product.image_url || "");
+    setEditAddons(
+      Array.isArray(product.addons)
+        ? product.addons.map((a) => ({
+            name: a.name || "",
+            price: String(a.price ?? 0),
+          }))
+        : [],
+    );
     setEditError("");
   }
 
@@ -213,6 +314,9 @@ export default function MenuManagementPage() {
           description: editDescription,
           price: Number(editPrice),
           image_url: editImageUrl,
+          addons: editAddons
+            .filter((a) => a.name.trim())
+            .map((a) => ({ name: a.name.trim(), price: Number(a.price || 0) })),
         }),
       });
 
@@ -437,16 +541,64 @@ export default function MenuManagementPage() {
                 <span className="text-xs font-semibold text-zinc-500 block mb-2">
                   Categorias cadastradas ({categories.length}):
                 </span>
-                <div className="flex flex-wrap gap-2">
+                <ul className="space-y-1.5">
                   {categories.map((cat) => (
-                    <span
+                    <li
                       key={cat.id}
-                      className="px-3 py-1 bg-red-50 text-[#BC0202] border border-red-200 rounded-full text-xs font-bold"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 bg-stone-50 border border-stone-200/80 rounded-xl text-xs"
                     >
-                      {cat.name}
-                    </span>
+                      {editingCatId === cat.id ? (
+                        <div className="flex items-center gap-1.5 flex-1">
+                          <input
+                            type="text"
+                            value={editingCatName}
+                            onChange={(e) => setEditingCatName(e.target.value)}
+                            className="flex-1 px-2 py-1 bg-white border border-stone-300 rounded-lg text-xs text-zinc-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRenameCategory(cat.id)}
+                            className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCatId(null)}
+                            className="px-2 py-1 rounded-lg bg-stone-200 text-zinc-700 font-bold cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-bold text-zinc-800 truncate">
+                            {cat.name}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCatId(cat.id);
+                                setEditingCatName(cat.name);
+                              }}
+                              className="px-2 py-0.5 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-zinc-600 font-bold cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCategory(cat)}
+                              className="px-2 py-0.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-bold cursor-pointer"
+                            >
+                              Excluir
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             )}
           </div>
@@ -532,15 +684,87 @@ export default function MenuManagementPage() {
 
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wide text-zinc-700 mb-1.5">
-                      URL da Foto (opcional)
+                      Foto do Produto (upload ou URL)
                     </label>
-                    <input
-                      type="text"
-                      value={imageUrl}
-                      onChange={(e) => setImageUrl(e.target.value)}
-                      placeholder="https://..."
-                      className="w-full px-3.5 py-2.5 bg-stone-50/70 focus:bg-white border border-stone-300 rounded-xl text-base sm:text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#BC0202]/25 focus:border-[#BC0202] transition"
-                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={imageUrl}
+                        onChange={(e) => setImageUrl(e.target.value)}
+                        placeholder="https://... ou envie abaixo"
+                        className="flex-1 px-3.5 py-2.5 bg-stone-50/70 focus:bg-white border border-stone-300 rounded-xl text-base sm:text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#BC0202]/25 focus:border-[#BC0202] transition"
+                      />
+                      <label className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-zinc-800 text-xs font-bold rounded-xl border border-stone-300 cursor-pointer flex items-center shrink-0">
+                        {uploadingImage ? "Enviando..." : "Enviar Foto"}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) =>
+                            handleUploadFile(e.target.files?.[0], "create")
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Adicionais / Complementos */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold uppercase tracking-wide text-zinc-700">
+                        Adicionais / Opcionais
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAddons((prev) => [...prev, { name: "", price: "0" }])
+                        }
+                        className="text-xs font-bold text-[#BC0202] hover:underline cursor-pointer"
+                      >
+                        + Adicionar opção
+                      </button>
+                    </div>
+                    {addons.map((addon, idx) => (
+                      <div key={idx} className="flex gap-1.5 items-center">
+                        <input
+                          type="text"
+                          value={addon.name}
+                          onChange={(e) =>
+                            setAddons((prev) =>
+                              prev.map((a, i) =>
+                                i === idx ? { ...a, name: e.target.value } : a,
+                              ),
+                            )
+                          }
+                          placeholder="Ex: Bacon extra"
+                          className="flex-1 px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs text-zinc-900"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={addon.price}
+                          onChange={(e) =>
+                            setAddons((prev) =>
+                              prev.map((a, i) =>
+                                i === idx ? { ...a, price: e.target.value } : a,
+                              ),
+                            )
+                          }
+                          placeholder="R$"
+                          className="w-20 px-2 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs text-zinc-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAddons((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="px-2 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-bold cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
                   </div>
 
                   <button
@@ -612,6 +836,12 @@ export default function MenuManagementPage() {
                                 Pausado / Esgotado
                               </span>
                             )}
+                            {Array.isArray(prod.addons) &&
+                              prod.addons.length > 0 && (
+                                <span className="px-2.5 py-0.5 bg-red-50 text-[#BC0202] border border-red-200 rounded-md text-xs font-semibold">
+                                  +{prod.addons.length} adicionais
+                                </span>
+                              )}
                             {prod.has_orders && (
                               <span
                                 title="Este produto já aparece em pedidos e não pode ser excluído."
@@ -771,15 +1001,86 @@ export default function MenuManagementPage() {
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wide text-zinc-700 mb-1.5">
-                  URL da Foto (opcional)
+                  Foto do Produto (upload ou URL)
                 </label>
-                <input
-                  type="text"
-                  value={editImageUrl}
-                  onChange={(e) => setEditImageUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="w-full px-3.5 py-2.5 bg-stone-50/70 focus:bg-white border border-stone-300 rounded-xl text-base sm:text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#BC0202]/25 focus:border-[#BC0202]"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editImageUrl}
+                    onChange={(e) => setEditImageUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 px-3.5 py-2.5 bg-stone-50/70 focus:bg-white border border-stone-300 rounded-xl text-base sm:text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#BC0202]/25 focus:border-[#BC0202]"
+                  />
+                  <label className="px-3 py-2.5 bg-stone-100 hover:bg-stone-200 text-zinc-800 text-xs font-bold rounded-xl border border-stone-300 cursor-pointer flex items-center shrink-0">
+                    {uploadingEditImage ? "Enviando..." : "Enviar Foto"}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) =>
+                        handleUploadFile(e.target.files?.[0], "edit")
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold uppercase tracking-wide text-zinc-700">
+                    Adicionais / Opcionais
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditAddons((prev) => [...prev, { name: "", price: "0" }])
+                    }
+                    className="text-xs font-bold text-[#BC0202] hover:underline cursor-pointer"
+                  >
+                    + Adicionar opção
+                  </button>
+                </div>
+                {editAddons.map((addon, idx) => (
+                  <div key={idx} className="flex gap-1.5 items-center">
+                    <input
+                      type="text"
+                      value={addon.name}
+                      onChange={(e) =>
+                        setEditAddons((prev) =>
+                          prev.map((a, i) =>
+                            i === idx ? { ...a, name: e.target.value } : a,
+                          ),
+                        )
+                      }
+                      placeholder="Ex: Borda recheada"
+                      className="flex-1 px-2.5 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs text-zinc-900"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={addon.price}
+                      onChange={(e) =>
+                        setEditAddons((prev) =>
+                          prev.map((a, i) =>
+                            i === idx ? { ...a, price: e.target.value } : a,
+                          ),
+                        )
+                      }
+                      placeholder="R$"
+                      className="w-20 px-2 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs text-zinc-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditAddons((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="px-2 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-bold cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
               </div>
 
               <div className="flex gap-2.5 pt-2">

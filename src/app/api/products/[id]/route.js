@@ -172,6 +172,29 @@ export async function PATCH(request, { params }) {
       updateData.image_url = imageUrl || null;
     }
 
+    if (body.addons !== undefined) {
+      if (Array.isArray(body.addons)) {
+        const cleaned = [];
+        for (const entry of body.addons.slice(0, 30)) {
+          const addonName =
+            typeof entry?.name === "string" ? entry.name.trim() : "";
+          const addonPrice = Number(entry?.price ?? 0);
+          if (
+            !addonName ||
+            addonName.length > 80 ||
+            !Number.isFinite(addonPrice) ||
+            addonPrice < 0
+          ) {
+            continue;
+          }
+          cleaned.push({ name: addonName, price: Number(addonPrice.toFixed(2)) });
+        }
+        updateData.addons = cleaned.length > 0 ? cleaned : null;
+      } else if (body.addons === null) {
+        updateData.addons = null;
+      }
+    }
+
     if (body.category_id !== undefined) {
       const categoryId = Number(body.category_id);
       const category = Number.isInteger(categoryId)

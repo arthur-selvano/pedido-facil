@@ -1,6 +1,7 @@
 import { verifyToken } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { notifyOrderStatus } from "@/lib/whatsapp";
+import { emitStoreOrderEvent } from "@/lib/orderEvents";
 import { NextResponse, after } from "next/server";
 
 export async function PATCH(request, { params }) {
@@ -100,6 +101,11 @@ export async function PATCH(request, { params }) {
     const updatedOrder = await prisma.orders.update({
       where: { id: orderId },
       data: updateData,
+    });
+
+    emitStoreOrderEvent(store.id, {
+      type: "order_updated",
+      orderId: updatedOrder.id,
     });
 
     if (statusChanged && updatedOrder.customer_phone) {

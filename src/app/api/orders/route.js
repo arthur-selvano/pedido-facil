@@ -8,6 +8,8 @@ import {
   rateLimitResponse,
   signOrderAccessToken,
 } from "@/lib/security";
+import { evaluateStoreOpenStatus } from "@/lib/storeHours";
+import { emitStoreOrderEvent } from "@/lib/orderEvents";
 
 export async function POST(request) {
   try {
@@ -25,8 +27,10 @@ export async function POST(request) {
       customer_phone,
       delivery_type,
       address,
+      neighborhood,
       payment_method,
       change_for,
+      coupon_code,
       notes,
       items,
     } = await request.json();
@@ -82,6 +86,8 @@ export async function POST(request) {
         is_open: true,
         whatsapp_instance: true,
         mp_access_token: true,
+        store_hours: true,
+        delivery_zones: { where: { active: true } },
       },
     });
 
@@ -92,7 +98,8 @@ export async function POST(request) {
       );
     }
 
-    if (!store.is_open) {
+    const openStatus = evaluateStoreOpenStatus(store, store.store_hours);
+    if (!openStatus.isOpen) {
       return NextResponse.json(
         {
           error: "A loja está fechada no momento e não está aceitando pedidos.",
@@ -113,6 +120,7 @@ export async function POST(request) {
         id: true,
         name: true,
         price: true,
+        addons: true,
       },
     });
 
@@ -140,7 +148,31 @@ export async function POST(request) {
         );
       }
 
-      const unitPrice = Number(dbProduct.price);
+      const catalogAddons = Array.isArray(dbProduct.addons)
+        ? dbProduct.addons
+        : [];
+      const selectedAddons = [];
+      let addonsExtra = 0;
+
+      if (Array.isArray(item.addons) && catalogAddons.length > 0) {
+        const requestedNames = new Set(
+          item.addons
+            .map((a) => (typeof a === "string" ? a : a?.name))
+            .filter(Boolean),
+        );
+        for (const catalogAddon of catalogAddons) {
+          if (requestedNames.has(catalogAddon.name)) {
+            const addonPrice = Number(catalogAddon.price || 0);
+            addonsExtra += addonPrice;
+            selectedAddons.push({
+              name: catalogAddon.name,
+              price: addonPrice,
+            });
+          }
+        }
+      }
+
+      const unitPrice = Number(dbProduct.price) + addonsExtra;
       subtotal += unitPrice * quantity;
 
       validatedItems.push({
@@ -148,6 +180,7 @@ export async function POST(request) {
         product_name: dbProduct.name,
         unit_price: unitPrice,
         quantity,
+        addons: selectedAddons.length > 0 ? selectedAddons : null,
       });
     }
 
@@ -166,9 +199,62 @@ export async function POST(request) {
       );
     }
 
-    const deliveryFee =
-      finalDeliveryType === "delivery" ? Number(store.delivery_fee || 0) : 0;
-    const total = subtotal + deliveryFee;
+    let deliveryFee = 0;
+    let resolvedNeighborhood = null;
+
+    if (finalDeliveryType === "delivery") {
+      const activeZones = store.delivery_zones || [];
+      if (activeZones.length > 0) {
+        const cleanNeighborhood =
+          typeof neighborhood === "string" ? neighborhood.trim() : "";
+        const matchedZone = activeZones.find(
+          (z) =>
+            z.neighborhood.toLowerCase() === cleanNeighborhood.toLowerCase(),
+        );
+        if (!matchedZone) {
+          return NextResponse.json(
+            { error: "Selecione um bairro atendido para entrega." },
+            { status: 400 },
+          );
+        }
+        deliveryFee = Number(matchedZone.fee || 0);
+        resolvedNeighborhood = matchedZone.neighborhood;
+      } else {
+        deliveryFee = Number(store.delivery_fee || 0);
+      }
+    }
+
+    let discount = 0;
+    let appliedCouponCode = null;
+    if (typeof coupon_code === "string" && coupon_code.trim()) {
+      const normalizedCode = coupon_code.trim().toUpperCase();
+      const coupon = await prisma.coupons.findFirst({
+        where: { store_id: store.id, code: normalizedCode, active: true },
+      });
+      if (!coupon) {
+        return NextResponse.json(
+          { error: "Cupom de desconto inválido ou inativo." },
+          { status: 400 },
+        );
+      }
+      const minOrder = Number(coupon.min_order || 0);
+      if (subtotal < minOrder) {
+        return NextResponse.json(
+          {
+            error: `Este cupom exige pedido mínimo de R$ ${minOrder.toFixed(2).replace(".", ",")}.`,
+          },
+          { status: 400 },
+        );
+      }
+      const val = Number(coupon.discount_value);
+      discount =
+        coupon.discount_type === "fixed"
+          ? Math.min(subtotal, val)
+          : Math.min(subtotal, Number(((subtotal * val) / 100).toFixed(2)));
+      appliedCouponCode = coupon.code;
+    }
+
+    const total = Math.max(0, Number((subtotal + deliveryFee - discount).toFixed(2)));
 
     let parsedChangeFor = null;
     if (
@@ -197,9 +283,12 @@ export async function POST(request) {
         customer_phone: customer_phone.trim(),
         delivery_type: finalDeliveryType,
         address: finalDeliveryType === "delivery" ? address.trim() : null,
+        neighborhood: resolvedNeighborhood,
         payment_method,
         payment_status: isOnlinePayment ? "pending" : "unpaid",
         change_for: parsedChangeFor,
+        coupon_code: appliedCouponCode,
+        discount,
         notes: notes ? notes.trim() : null,
         subtotal,
         delivery_fee: deliveryFee,
@@ -208,6 +297,11 @@ export async function POST(request) {
           create: validatedItems,
         },
       },
+    });
+
+    emitStoreOrderEvent(store.id, {
+      type: "new_order",
+      orderId: createdOrder.id,
     });
 
     // Envia a confirmação no WhatsApp do cliente sem atrasar a resposta.

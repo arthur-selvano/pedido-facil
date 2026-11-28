@@ -193,10 +193,10 @@ export default function OnlinePaymentModal({
     }
 
     let cancelled = false;
-    setBrickLoading(true);
-    setError("");
 
     async function mountCardBrick() {
+      setBrickLoading(true);
+      setError("");
       try {
         const MercadoPago = await loadMercadoPagoSdk();
         if (cancelled) return;

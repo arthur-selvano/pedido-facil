@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyToken } from "@/lib/auth";
 import { normalizeWhatsAppNumber, notifyOrderStatus } from "@/lib/whatsapp";
+import { emitStoreOrderEvent } from "@/lib/orderEvents";
 
 const VALID_DELIVERY_TYPES = new Set(["counter", "pickup", "delivery"]);
 const VALID_PAYMENT_METHODS = new Set([
@@ -199,6 +200,11 @@ export async function POST(request) {
         }),
       );
     }
+
+    emitStoreOrderEvent(store.id, {
+      type: "new_order",
+      orderId: createdOrder.id,
+    });
 
     const { order_items, ...orderFields } = createdOrder;
 

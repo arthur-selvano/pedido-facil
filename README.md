@@ -410,6 +410,7 @@ Abra o navegador em: [http://localhost:3000](http://localhost:3000).
 | `npm run build`    | Gera o cliente do Prisma e compila o projeto para produção        |
 | `npm run start`    | Inicia a aplicação já compilada em modo de produção               |
 | `npm run lint`     | Executa a análise estática de código com o ESLint                 |
+| `npm test`         | Executa a suíte de testes unitários com `node --test`             |
 | `npm run postinstall` | Executado após instalação das dependências (`prisma generate`) |
 
 ---
@@ -441,14 +442,18 @@ Abra o navegador em: [http://localhost:3000](http://localhost:3000).
 
 ---
 
-## 🎯 Próximos Passos (Roadmap)
+## 🎯 Funcionalidades Avançadas & PDV (Concluídas)
 
-- [ ] **Notificações em Tempo Real:** Substituir o polling periódico de 15 segundos por WebSockets ou Server-Sent Events (SSE).
-- [ ] **Automação de Horários (`store_hours`):** Integrar a tabela de horários para abertura e fechamento automático por dia da semana.
-- [ ] **Edição e Exclusão de Categorias:** Permitir renomear e excluir categorias pela interface do painel.
-- [ ] **Upload Direto de Fotos:** Integração com armazenamento em nuvem (S3/Cloudinary/Uploadthing) em vez de apenas URLs externas de imagem.
-- [ ] **Impressão de Comanda Térmica:** Formatação específica para impressão em bobinas térmicas (58mm e 80mm).
-- [ ] **Testes Automatizados:** Implementação de testes unitários e de integração com Jest/Vitest e Playwright.
+- [x] **Modo PDV e Impressão Térmica (58mm / 80mm):** lançamento manual de pedidos de balcão/telefone, Via Completa, Via Cozinha, 2 vias, auto-impressão ao aceitar, confirmação de pagamento presencial, campo de troco e fechamento de caixa diário imprimível.
+- [x] **Pagamento Online Transparente (Mercado Pago Orders API):** PIX e Cartão direto na tela, credenciais por loja criptografadas em repouso (`AES-256-GCM`), token anti-IDOR (`HMAC-SHA256`) e validação de assinatura `x-signature` no webhook.
+- [x] **Notificações em Tempo Real (SSE) + Alerta Sonoro:** atualização instantânea da fila de pedidos via Server-Sent Events (`/api/orders/stream`) com aviso sonoro configurável.
+- [x] **Automação de Horários (`store_hours`):** grade semanal por dia da semana (horário de Brasília) com override manual.
+- [x] **Adicionais / Complementos de Produto:** cadastro de opcionais com preço extra por item no cardápio, no carrinho e na comanda térmica.
+- [x] **Cupons de Desconto e Taxa de Entrega por Bairro:** descontos em `%` ou `R$` com pedido mínimo e seleção de bairro no checkout.
+- [x] **CRUD Completo de Categorias & Upload Direto de Fotos:** renomear/excluir categorias com proteção de integridade e upload de imagens (Cloudinary ou armazenamento local em `public/uploads/`).
+- [x] **Acompanhamento de Pedido ao Vivo (`/pedido/[id]`):** linha do tempo pública protegida por token assinado.
+- [x] **Recuperação de Senha e Hardening de Produção:** fluxo `/forgot-password` e `/reset-password`, rate limiting por IP e cabeçalhos HTTP de segurança (`HSTS`, `X-Frame-Options`, `nosniff`, `Permissions-Policy`).
+- [x] **Testes Automatizados:** suíte unitária em `tests/*.test.mjs` (`npm test`).
 
 ---
 

@@ -11,6 +11,7 @@ model categories {
   id         Int        @id @default(autoincrement())
   store_id   Int
   name       String     @db.VarChar(100)
+  sort_order Int        @default(0)
   created_at DateTime?  @default(now()) @db.Timestamp(6)
   stores     stores     @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   products   products[]
@@ -23,6 +24,7 @@ model order_items {
   product_name String    @db.VarChar(150)
   unit_price   Decimal   @db.Decimal(10, 2)
   quantity     Int
+  addons       Json?
   orders       orders    @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   products     products? @relation(fields: [product_id], references: [id], onUpdate: NoAction)
 }
@@ -34,11 +36,14 @@ model orders {
   customer_phone String        @db.VarChar(30)
   delivery_type  String        @default("delivery") @db.VarChar(20)
   address        String?
+  neighborhood   String?       @db.VarChar(100)
   payment_method String        @db.VarChar(50)
   payment_status String        @default("unpaid") @db.VarChar(30)
   payment_id     String?       @db.VarChar(100)
   payment_url    String?
   change_for     Decimal?      @db.Decimal(10, 2)
+  coupon_code    String?       @db.VarChar(50)
+  discount       Decimal       @default(0) @db.Decimal(10, 2)
   notes          String?
   subtotal       Decimal       @db.Decimal(10, 2)
   delivery_fee   Decimal       @default(0) @db.Decimal(10, 2)
@@ -57,11 +62,38 @@ model products {
   description String?
   price       Decimal       @db.Decimal(10, 2)
   image_url   String?
+  addons      Json?
   available   Boolean?      @default(true)
   created_at  DateTime?     @default(now()) @db.Timestamp(6)
   order_items order_items[]
   categories  categories    @relation(fields: [category_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   stores      stores        @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model coupons {
+  id             Int       @id @default(autoincrement())
+  store_id       Int
+  code           String    @db.VarChar(50)
+  discount_type  String    @default("percent") @db.VarChar(20)
+  discount_value Decimal   @db.Decimal(10, 2)
+  min_order      Decimal?  @default(0) @db.Decimal(10, 2)
+  active         Boolean   @default(true)
+  created_at     DateTime? @default(now()) @db.Timestamp(6)
+  stores         stores    @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([store_id, code])
+}
+
+model delivery_zones {
+  id           Int       @id @default(autoincrement())
+  store_id     Int
+  neighborhood String    @db.VarChar(100)
+  fee          Decimal   @default(0) @db.Decimal(10, 2)
+  active       Boolean   @default(true)
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  stores       stores    @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([store_id, neighborhood])
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -89,6 +121,8 @@ model stores {
   mp_access_token   String?
   mp_public_key     String?
   categories     categories[]
+  coupons        coupons[]
+  delivery_zones delivery_zones[]
   orders         orders[]
   products       products[]
   store_hours    store_hours[]

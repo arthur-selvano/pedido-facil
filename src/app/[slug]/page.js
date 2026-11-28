@@ -5,6 +5,7 @@ import {
   hasOnlinePaymentEnabled,
   resolveMercadoPagoPublicKey,
 } from "@/lib/mercadopago";
+import { evaluateStoreOpenStatus } from "@/lib/storeHours";
 import StoreMenu from "../components/StoreMenu";
 
 async function StoreLoader({ params }) {
@@ -21,6 +22,12 @@ async function StoreLoader({ params }) {
       is_open: true,
       mp_access_token: true,
       mp_public_key: true,
+      store_hours: true,
+      delivery_zones: {
+        where: { active: true },
+        orderBy: { neighborhood: "asc" },
+        select: { id: true, neighborhood: true, fee: true },
+      },
     },
   });
 
@@ -32,7 +39,7 @@ async function StoreLoader({ params }) {
     prisma.categories.findMany({
       where: { store_id: storeData.id },
       select: { id: true, name: true },
-      orderBy: { id: "asc" },
+      orderBy: [{ sort_order: "asc" }, { id: "asc" }],
     }),
     prisma.products.findMany({
       where: {
@@ -46,15 +53,30 @@ async function StoreLoader({ params }) {
         description: true,
         price: true,
         image_url: true,
+        addons: true,
       },
       orderBy: { id: "asc" },
     }),
   ]);
 
-  const { mp_access_token, mp_public_key, ...publicStoreData } = storeData;
+  const {
+    mp_access_token,
+    mp_public_key,
+    store_hours,
+    delivery_zones,
+    ...publicStoreData
+  } = storeData;
+  const openStatus = evaluateStoreOpenStatus(storeData, store_hours);
+
   const store = {
     ...publicStoreData,
+    is_open: openStatus.isOpen,
+    today_schedule: openStatus.todaySchedule,
     delivery_fee: Number(publicStoreData.delivery_fee || 0),
+    delivery_zones: (delivery_zones || []).map((z) => ({
+      ...z,
+      fee: Number(z.fee || 0),
+    })),
     has_online_payment: hasOnlinePaymentEnabled({ mp_access_token }),
     mp_public_key: resolveMercadoPagoPublicKey({ mp_public_key }),
   };
@@ -62,6 +84,7 @@ async function StoreLoader({ params }) {
   const products = productsData.map((product) => ({
     ...product,
     price: Number(product.price),
+    addons: Array.isArray(product.addons) ? product.addons : [],
   }));
 
   return (

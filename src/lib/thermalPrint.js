@@ -98,13 +98,22 @@ function renderKitchenTicket(order) {
   const items = order.items || [];
 
   const itemsHtml = items
-    .map(
-      (item) => `
+    .map((item) => {
+      const addonsList = Array.isArray(item.addons) ? item.addons : [];
+      const addonsHtml = addonsList
+        .map(
+          (a) =>
+            `<div class="item-unit">+ ${escapeHtml(a.name)}</div>`,
+        )
+        .join("");
+
+      return `
       <div class="kitchen-item">
         <span class="kitchen-qty">${escapeHtml(item.quantity)}x</span>
         <span class="kitchen-name">${escapeHtml(item.product_name)}</span>
-      </div>`,
-    )
+        ${addonsHtml}
+      </div>`;
+    })
     .join("");
 
   const notesHtml = order.notes
@@ -150,6 +159,13 @@ function renderFullTicket(order, store) {
         qty > 1
           ? `<div class="item-unit">${qty} x R$ ${formatMoney(unitPrice)}</div>`
           : "";
+      const addonsList = Array.isArray(item.addons) ? item.addons : [];
+      const addonsHtml = addonsList
+        .map(
+          (a) =>
+            `<div class="item-unit">+ ${escapeHtml(a.name)}${Number(a.price) > 0 ? ` (+R$ ${formatMoney(a.price)})` : ""}</div>`,
+        )
+        .join("");
 
       return `
         <div class="item-block">
@@ -157,6 +173,7 @@ function renderFullTicket(order, store) {
             <span class="item-desc"><strong>${escapeHtml(qty)}x</strong> ${escapeHtml(item.product_name)}</span>
             <span class="item-price">R$ ${formatMoney(lineTotal)}</span>
           </div>
+          ${addonsHtml}
           ${unitHint}
         </div>
       `;
@@ -167,6 +184,7 @@ function renderFullTicket(order, store) {
     isDelivery && order.address
       ? `<div class="address-box">
           <div class="bold">ENDERECO DE ENTREGA:</div>
+          ${order.neighborhood ? `<div class="bold">Bairro: ${escapeHtml(order.neighborhood)}</div>` : ""}
           <div>${escapeHtml(order.address)}</div>
         </div>`
       : "";
@@ -238,6 +256,14 @@ function renderFullTicket(order, store) {
           ? `<div class="row">
               <span>Taxa de entrega</span>
               <span>R$ ${formatMoney(order.delivery_fee)}</span>
+            </div>`
+          : ""
+      }
+      ${
+        Number(order.discount || 0) > 0
+          ? `<div class="row">
+              <span>Desconto${order.coupon_code ? ` (${escapeHtml(order.coupon_code)})` : ""}</span>
+              <span>-R$ ${formatMoney(order.discount)}</span>
             </div>`
           : ""
       }

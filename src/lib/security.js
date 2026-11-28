@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
 
 const ENCRYPTION_PREFIX = "enc:v1:";
 const RATE_LIMIT_BUCKETS = new Map();
@@ -213,7 +212,7 @@ export function checkRateLimit(
 }
 
 export function rateLimitResponse(retryAfterSeconds) {
-  return NextResponse.json(
+  return Response.json(
     {
       error:
         "Muitas requisições em pouco tempo. Aguarde alguns instantes e tente novamente.",
@@ -241,10 +240,50 @@ export function isValidHttpUrl(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 2048) return false;
+  if (trimmed.startsWith("/uploads/") && !trimmed.includes("..")) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
     return false;
   }
+}
+
+/**
+ * Gera token assinado de recuperação de senha válido por 1 hora.
+ * Inclui parte do hash da senha atual para se auto-invalidar após a troca.
+ */
+export function signPasswordResetToken(user) {
+  const expiresAt = Date.now() + 60 * 60 * 1000;
+  const passwordFingerprint = String(user.password_hash || "").slice(-12);
+  const payload = `${user.id}.${expiresAt}`;
+  const sig = crypto
+    .createHmac("sha256", getMasterSecret())
+    .update(`pwd-reset:${payload}:${passwordFingerprint}`)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function verifyPasswordResetToken(token, user) {
+  if (typeof token !== "string" || !user) return false;
+  const parts = token.trim().split(".");
+  if (parts.length !== 3) return false;
+  const [userIdStr, expiresAtStr, sig] = parts;
+  if (Number(userIdStr) !== Number(user.id)) return false;
+
+  const expiresAt = Number(expiresAtStr);
+  if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) return false;
+
+  const passwordFingerprint = String(user.password_hash || "").slice(-12);
+  const expected = crypto
+    .createHmac("sha256", getMasterSecret())
+    .update(`pwd-reset:${userIdStr}.${expiresAtStr}:${passwordFingerprint}`)
+    .digest("base64url");
+
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(sig, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }

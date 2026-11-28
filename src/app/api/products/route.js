@@ -3,6 +3,20 @@ import { verifyToken } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isValidHttpUrl } from "@/lib/security";
 
+function sanitizeAddons(raw) {
+  if (!Array.isArray(raw)) return null;
+  const cleaned = [];
+  for (const entry of raw.slice(0, 30)) {
+    const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+    const price = Number(entry?.price ?? 0);
+    if (!name || name.length > 80 || !Number.isFinite(price) || price < 0) {
+      continue;
+    }
+    cleaned.push({ name, price: Number(price.toFixed(2)) });
+  }
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 export async function GET(request) {
   try {
     const token = request.cookies.get("token")?.value;
@@ -74,7 +88,7 @@ export async function POST(request) {
       );
     }
 
-    const { category_id, name, description, price, image_url } =
+    const { category_id, name, description, price, image_url, addons } =
       await request.json();
 
     const categoryId = Number(category_id);
@@ -132,6 +146,7 @@ export async function POST(request) {
             : null,
         price: Number(price),
         image_url: cleanImageUrl || null,
+        addons: sanitizeAddons(addons),
       },
     });
 

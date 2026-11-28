@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import WhatsAppConnect from "@/app/components/WhatsAppConnect";
 import MercadoPagoConnect from "@/app/components/MercadoPagoConnect";
+import StoreHoursConfig from "@/app/components/StoreHoursConfig";
+import CouponsAndZonesConfig from "@/app/components/CouponsAndZonesConfig";
 
 function formatPrice(value) {
   return Number(value || 0)
@@ -762,6 +764,12 @@ export default function DashboardPage() {
             </Link>
           </div>
         </div>
+
+        {/* Automação de Horários de Funcionamento */}
+        <StoreHoursConfig />
+
+        {/* Cupons de Desconto e Taxas de Entrega por Bairro */}
+        <CouponsAndZonesConfig />
       </main>
     </div>
   );

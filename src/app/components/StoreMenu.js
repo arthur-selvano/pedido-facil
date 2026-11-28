@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import Link from "next/link";
 import OnlinePaymentModal from "./OnlinePaymentModal";
 
 function formatMoney(value) {
@@ -9,23 +10,43 @@ function formatMoney(value) {
     .replace(".", ",");
 }
 
+function makeCartKey(productId, addons = []) {
+  const names = [...addons]
+    .map((a) => a.name)
+    .sort()
+    .join("|");
+  return `${productId}::${names}`;
+}
+
 export default function StoreMenu({ store, categories, products }) {
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [brokenImages, setBrokenImages] = useState({});
 
   const [cart, setCart] = useState([]);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [addonModalProduct, setAddonModalProduct] = useState(null);
+  const [selectedAddonNames, setSelectedAddonNames] = useState([]);
 
   const hasOnlinePayment = Boolean(store.has_online_payment);
+  const deliveryZones = Array.isArray(store.delivery_zones)
+    ? store.delivery_zones
+    : [];
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [deliveryType, setDeliveryType] = useState("delivery");
+  const [neighborhood, setNeighborhood] = useState(
+    deliveryZones[0]?.neighborhood || "",
+  );
   const [address, setAddress] = useState("");
   const [paymentMethod, setPaymentMethod] = useState(
     hasOnlinePayment ? "online" : "pix",
   );
   const [changeFor, setChangeFor] = useState("");
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [couponError, setCouponError] = useState("");
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
   const [notes, setNotes] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
@@ -71,19 +92,32 @@ export default function StoreMenu({ store, categories, products }) {
   }, []);
 
   const isOpen = store.is_open !== false;
-  const deliveryFee = Number(store.delivery_fee) || 0;
+  const activeZone =
+    deliveryZones.length > 0
+      ? deliveryZones.find((z) => z.neighborhood === neighborhood) ||
+        deliveryZones[0]
+      : null;
+  const deliveryFee = activeZone
+    ? Number(activeZone.fee || 0)
+    : Number(store.delivery_fee) || 0;
 
   const filteredProducts =
     selectedCategory === "all"
       ? products
       : products.filter((p) => p.category_id === selectedCategory);
 
-  function addToCart(product) {
+  function addToCartWithAddons(product, chosenAddons = []) {
     if (!isOpen) return;
+    const cartKey = makeCartKey(product.id, chosenAddons);
+    const addonsExtra = chosenAddons.reduce(
+      (sum, a) => sum + Number(a.price || 0),
+      0,
+    );
+    const unitPrice = Number(product.price) + addonsExtra;
 
     setCart((prevCart) => {
       const existingIndex = prevCart.findIndex(
-        (item) => item.product.id === product.id,
+        (item) => item.cartKey === cartKey,
       );
 
       if (existingIndex > -1) {
@@ -95,15 +129,38 @@ export default function StoreMenu({ store, categories, products }) {
         return updated;
       }
 
-      return [...prevCart, { product, quantity: 1 }];
+      return [
+        ...prevCart,
+        { cartKey, product, addons: chosenAddons, unitPrice, quantity: 1 },
+      ];
     });
   }
 
-  function decreaseQuantity(productId) {
+  function addToCart(product) {
+    if (!isOpen) return;
+    if (Array.isArray(product.addons) && product.addons.length > 0) {
+      setAddonModalProduct(product);
+      setSelectedAddonNames([]);
+      return;
+    }
+    addToCartWithAddons(product, []);
+  }
+
+  function increaseCartKey(cartKey) {
+    setCart((prev) =>
+      prev.map((item) =>
+        item.cartKey === cartKey
+          ? { ...item, quantity: item.quantity + 1 }
+          : item,
+      ),
+    );
+  }
+
+  function decreaseCartKey(cartKey) {
     setCart((prevCart) =>
       prevCart
         .map((item) =>
-          item.product.id === productId
+          item.cartKey === cartKey
             ? { ...item, quantity: item.quantity - 1 }
             : item,
         )
@@ -111,18 +168,76 @@ export default function StoreMenu({ store, categories, products }) {
     );
   }
 
+  function decreaseQuantity(productId) {
+    setCart((prevCart) => {
+      const idx = prevCart.findIndex((item) => item.product.id === productId);
+      if (idx === -1) return prevCart;
+      const target = prevCart[idx];
+      if (target.quantity <= 1) {
+        return prevCart.filter((_, i) => i !== idx);
+      }
+      return prevCart.map((item, i) =>
+        i === idx ? { ...item, quantity: item.quantity - 1 } : item,
+      );
+    });
+  }
+
   function getItemQuantity(productId) {
-    const found = cart.find((item) => item.product.id === productId);
-    return found ? found.quantity : 0;
+    return cart
+      .filter((item) => item.product.id === productId)
+      .reduce((acc, item) => acc + item.quantity, 0);
   }
 
   const totalItems = cart.reduce((acc, item) => acc + item.quantity, 0);
   const subtotal = cart.reduce(
-    (acc, item) => acc + Number(item.product.price) * item.quantity,
+    (acc, item) => acc + Number(item.unitPrice) * item.quantity,
     0,
   );
-  const finalTotal =
-    deliveryType === "delivery" ? subtotal + deliveryFee : subtotal;
+  const couponDiscount = appliedCoupon
+    ? appliedCoupon.discount_type === "fixed"
+      ? Math.min(subtotal, Number(appliedCoupon.discount_value || 0))
+      : Math.min(
+          subtotal,
+          Number(
+            ((subtotal * Number(appliedCoupon.discount_value || 0)) / 100).toFixed(
+              2,
+            ),
+          ),
+        )
+    : 0;
+  const finalTotal = Math.max(
+    0,
+    (deliveryType === "delivery" ? subtotal + deliveryFee : subtotal) -
+      couponDiscount,
+  );
+
+  async function handleApplyCoupon() {
+    if (!couponInput.trim()) return;
+    setCouponError("");
+    setValidatingCoupon(true);
+    try {
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          store_id: store.id,
+          code: couponInput.trim(),
+          subtotal,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAppliedCoupon(null);
+        setCouponError(data.error || "Cupom inválido.");
+        return;
+      }
+      setAppliedCoupon(data);
+    } catch {
+      setCouponError("Erro ao validar cupom.");
+    } finally {
+      setValidatingCoupon(false);
+    }
+  }
   const parsedChangeFor =
     paymentMethod === "cash" && changeFor.trim() !== ""
       ? Number(changeFor.replace(",", "."))
@@ -164,16 +279,22 @@ export default function StoreMenu({ store, categories, products }) {
           customer_name: customerName,
           customer_phone: customerPhone,
           delivery_type: deliveryType,
+          neighborhood:
+            deliveryType === "delivery" && activeZone
+              ? activeZone.neighborhood
+              : null,
           address: deliveryType === "delivery" ? address : null,
           payment_method: paymentMethod,
           change_for:
             paymentMethod === "cash" && changeFor.trim() !== ""
               ? parsedChangeFor
               : null,
+          coupon_code: appliedCoupon?.code || null,
           notes,
           items: cart.map((item) => ({
             product_id: item.product.id,
             quantity: item.quantity,
+            addons: (item.addons || []).map((a) => a.name),
           })),
         }),
       });
@@ -204,9 +325,14 @@ export default function StoreMenu({ store, categories, products }) {
         return;
       }
 
-      setOrderSuccess(data.order);
+      setOrderSuccess({
+        ...data.order,
+        payment_token: data.payment_token || null,
+      });
       setCart([]);
       setChangeFor("");
+      setAppliedCoupon(null);
+      setCouponInput("");
       setIsCheckoutOpen(false);
     } catch {
       setOrderError("Erro de conexão ao enviar pedido.");
@@ -360,6 +486,15 @@ export default function StoreMenu({ store, categories, products }) {
                 </button>
               )}
 
+              {paymentReturn.paymentToken && (
+                <Link
+                  href={`/pedido/${paymentReturn.orderId}?token=${encodeURIComponent(paymentReturn.paymentToken)}`}
+                  className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold rounded-xl transition"
+                >
+                  Acompanhar Pedido
+                </Link>
+              )}
+
               <button
                 type="button"
                 onClick={() => setPaymentReturn(null)}
@@ -392,12 +527,22 @@ export default function StoreMenu({ store, categories, products }) {
                 </p>
               </div>
             </div>
-            <button
-              onClick={() => setOrderSuccess(null)}
-              className="mt-3.5 px-3.5 py-1.5 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-bold rounded-xl border border-emerald-300 transition cursor-pointer"
-            >
-              Fazer outro pedido
-            </button>
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              {orderSuccess.payment_token && (
+                <Link
+                  href={`/pedido/${orderSuccess.id}?token=${encodeURIComponent(orderSuccess.payment_token)}`}
+                  className="px-4 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition"
+                >
+                  Acompanhar Pedido ao Vivo
+                </Link>
+              )}
+              <button
+                onClick={() => setOrderSuccess(null)}
+                className="px-3.5 py-1.5 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-bold rounded-xl border border-emerald-300 transition cursor-pointer"
+              >
+                Fazer outro pedido
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -577,7 +722,7 @@ export default function StoreMenu({ store, categories, products }) {
             <div className="space-y-2.5 mb-4 pb-4 border-b border-stone-100 text-xs sm:text-sm">
               {cart.map((item) => (
                 <div
-                  key={item.product.id}
+                  key={item.cartKey}
                   className="flex items-center justify-between gap-2.5 bg-stone-50 rounded-xl p-2.5 border border-stone-200/70"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -599,11 +744,13 @@ export default function StoreMenu({ store, categories, products }) {
                       <p className="font-bold text-zinc-800 truncate">
                         {item.product.name}
                       </p>
+                      {item.addons?.length > 0 && (
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          + {item.addons.map((a) => a.name).join(", ")}
+                        </p>
+                      )}
                       <p className="text-xs text-zinc-500">
-                        R${" "}
-                        {formatMoney(
-                          Number(item.product.price) * item.quantity,
-                        )}
+                        R$ {formatMoney(item.unitPrice * item.quantity)}
                       </p>
                     </div>
                   </div>
@@ -612,7 +759,7 @@ export default function StoreMenu({ store, categories, products }) {
                     <button
                       type="button"
                       onClick={() => {
-                        decreaseQuantity(item.product.id);
+                        decreaseCartKey(item.cartKey);
                         if (totalItems === 1) setIsCheckoutOpen(false);
                       }}
                       className="text-[#BC0202] font-black px-1 cursor-pointer"
@@ -624,7 +771,7 @@ export default function StoreMenu({ store, categories, products }) {
                     </span>
                     <button
                       type="button"
-                      onClick={() => addToCart(item.product)}
+                      onClick={() => increaseCartKey(item.cartKey)}
                       className="text-[#BC0202] font-black px-1 cursor-pointer"
                     >
                       +
@@ -632,6 +779,52 @@ export default function StoreMenu({ store, categories, products }) {
                   </div>
                 </div>
               ))}
+
+              {/* Cupom de desconto */}
+              <div className="pt-2 space-y-1.5">
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) =>
+                      setCouponInput(e.target.value.toUpperCase())
+                    }
+                    placeholder="Cupom de desconto (opcional)"
+                    className="flex-1 px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-xl text-xs font-bold text-zinc-900 focus:outline-none focus:border-[#BC0202]"
+                  />
+                  <button
+                    type="button"
+                    disabled={validatingCoupon || !couponInput.trim()}
+                    onClick={handleApplyCoupon}
+                    className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {validatingCoupon ? "..." : "Aplicar"}
+                  </button>
+                </div>
+                {couponError && (
+                  <p className="text-[11px] font-semibold text-red-600">
+                    {couponError}
+                  </p>
+                )}
+                {appliedCoupon && (
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                    <span>
+                      Cupom {appliedCoupon.code} aplicado (-R${" "}
+                      {formatMoney(couponDiscount)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedCoupon(null);
+                        setCouponInput("");
+                      }}
+                      className="underline cursor-pointer"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <div className="pt-2 flex justify-between text-zinc-500">
                 <span>Subtotal</span>
@@ -645,6 +838,12 @@ export default function StoreMenu({ store, categories, products }) {
                     : `R$ ${formatMoney(deliveryFee)}`}
                 </span>
               </div>
+              {couponDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700 font-semibold">
+                  <span>Desconto ({appliedCoupon?.code})</span>
+                  <span>-R$ {formatMoney(couponDiscount)}</span>
+                </div>
+              )}
 
               <div className="flex justify-between text-base font-black text-zinc-900 pt-2 border-t border-dashed border-stone-200">
                 <span>Total a pagar</span>
@@ -715,6 +914,26 @@ export default function StoreMenu({ store, categories, products }) {
                   />
                 </div>
               </div>
+
+              {deliveryType === "delivery" && deliveryZones.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">
+                    Bairro de entrega
+                  </label>
+                  <select
+                    value={neighborhood}
+                    onChange={(e) => setNeighborhood(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-stone-50/70 focus:bg-white border border-stone-300 rounded-xl text-base sm:text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#BC0202]/25 focus:border-[#BC0202]"
+                  >
+                    {deliveryZones.map((z) => (
+                      <option key={z.id} value={z.neighborhood}>
+                        {z.neighborhood} —{" "}
+                        {z.fee === 0 ? "Grátis" : `R$ ${formatMoney(z.fee)}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {deliveryType === "delivery" && (
                 <div>
@@ -862,6 +1081,94 @@ export default function StoreMenu({ store, categories, products }) {
                     : `Confirmar Pedido • R$ ${formatMoney(finalTotal)}`}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Adicionais / Complementos do Produto */}
+      {addonModalProduct && (
+        <div
+          className="fixed inset-0 bg-zinc-950/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setAddonModalProduct(null)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-stone-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-zinc-900">
+                  {addonModalProduct.name}
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Selecione os adicionais desejados (opcional)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddonModalProduct(null)}
+                className="w-8 h-8 rounded-full bg-stone-100 text-zinc-600 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {(addonModalProduct.addons || []).map((addon) => {
+                const checked = selectedAddonNames.includes(addon.name);
+                return (
+                  <label
+                    key={addon.name}
+                    className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition ${
+                      checked
+                        ? "bg-red-50 border-[#BC0202]"
+                        : "bg-stone-50 border-stone-200 hover:bg-stone-100"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedAddonNames((prev) =>
+                            checked
+                              ? prev.filter((n) => n !== addon.name)
+                              : [...prev, addon.name],
+                          )
+                        }
+                        className="w-4 h-4 accent-[#BC0202] rounded"
+                      />
+                      {addon.name}
+                    </span>
+                    <span className="text-xs font-extrabold text-[#BC0202]">
+                      {Number(addon.price) > 0
+                        ? `+ R$ ${formatMoney(addon.price)}`
+                        : "Grátis"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const chosen = (addonModalProduct.addons || []).filter((a) =>
+                  selectedAddonNames.includes(a.name),
+                );
+                addToCartWithAddons(addonModalProduct, chosen);
+                setAddonModalProduct(null);
+              }}
+              className="w-full py-3 bg-gradient-to-b from-[#CF0606] to-[#A80000] hover:from-[#B00000] hover:to-[#830000] text-white text-sm font-bold rounded-xl cursor-pointer shadow-xs"
+            >
+              Adicionar à Sacola • R${" "}
+              {formatMoney(
+                Number(addonModalProduct.price) +
+                  (addonModalProduct.addons || [])
+                    .filter((a) => selectedAddonNames.includes(a.name))
+                    .reduce((s, a) => s + Number(a.price || 0), 0),
+              )}
+            </button>
           </div>
         </div>
       )}

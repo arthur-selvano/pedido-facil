@@ -114,6 +114,7 @@ export default function OrdersPage() {
   const [isPdvOpen, setIsPdvOpen] = useState(false);
   const [isCashClosingOpen, setIsCashClosingOpen] = useState(false);
   const [newOrdersAlert, setNewOrdersAlert] = useState(0);
+  const [sseConnected, setSseConnected] = useState(false);
 
   const knownOrderIdsRef = useRef(null);
   const soundEnabledRef = useRef(soundEnabled);
@@ -250,10 +251,26 @@ export default function OrdersPage() {
     }
 
     loadOrders();
-    const interval = setInterval(loadOrders, 15000);
+    const interval = setInterval(loadOrders, 30000);
+
+    let eventSource = null;
+    if (typeof EventSource !== "undefined") {
+      eventSource = new EventSource("/api/orders/stream");
+      eventSource.addEventListener("connected", () => {
+        if (!ignore) setSseConnected(true);
+      });
+      eventSource.addEventListener("order_event", () => {
+        if (!ignore) loadOrders();
+      });
+      eventSource.onerror = () => {
+        if (!ignore) setSseConnected(false);
+      };
+    }
+
     return () => {
       ignore = true;
       clearInterval(interval);
+      if (eventSource) eventSource.close();
     };
   }, [router]);
 
@@ -362,7 +379,9 @@ export default function OrdersPage() {
               </h1>
               <p className="inline-flex items-center gap-1.5 text-xs text-zinc-500 font-medium">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Atualização automática a cada 15s
+                {sseConnected
+                  ? "Tempo real (SSE) conectado"
+                  : "Atualização automática ativa"}
               </p>
             </div>
           </div>
@@ -631,7 +650,11 @@ export default function OrdersPage() {
                           order.address && (
                             <div className="text-zinc-700 bg-[#F8F7F5] p-3 rounded-xl border border-stone-200/80 mt-2 text-xs leading-relaxed">
                               <strong className="block text-zinc-900 mb-0.5">
-                                Endereço de entrega:
+                                Endereço de entrega
+                                {order.neighborhood
+                                  ? ` (${order.neighborhood})`
+                                  : ""}
+                                :
                               </strong>
                               {order.address}
                             </div>
@@ -653,6 +676,13 @@ export default function OrdersPage() {
                                   {item.quantity}x
                                 </strong>{" "}
                                 {item.product_name}
+                                {Array.isArray(item.addons) &&
+                                  item.addons.length > 0 && (
+                                    <span className="block text-[11px] text-zinc-500 pl-4">
+                                      +{" "}
+                                      {item.addons.map((a) => a.name).join(", ")}
+                                    </span>
+                                  )}
                               </span>
                               <span className="text-zinc-500 text-xs font-semibold shrink-0">
                                 R${" "}
@@ -704,6 +734,17 @@ export default function OrdersPage() {
                         R$ {formatPrice(order.total)}
                       </span>
                     </div>
+
+                    {Number(order.discount || 0) > 0 && (
+                      <div className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
+                        <span>
+                          Cupom <strong>{order.coupon_code}</strong>
+                        </span>
+                        <span className="font-bold">
+                          -R$ {formatPrice(order.discount)}
+                        </span>
+                      </div>
+                    )}
 
                     {order.payment_method === "cash" &&
                       order.change_for !== null &&

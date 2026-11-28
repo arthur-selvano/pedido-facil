@@ -23,10 +23,16 @@ export async function GET(request) {
       );
     }
 
-    const categories = await prisma.categories.findMany({
+    const rawCategories = await prisma.categories.findMany({
       where: { store_id: store.id },
-      orderBy: { id: "asc" },
+      orderBy: [{ sort_order: "asc" }, { id: "asc" }],
+      include: { _count: { select: { products: true } } },
     });
+
+    const categories = rawCategories.map(({ _count, ...cat }) => ({
+      ...cat,
+      products_count: _count.products,
+    }));
 
     return NextResponse.json({ categories });
   } catch (error) {

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS categories (
   id SERIAL PRIMARY KEY,
   store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
   name VARCHAR(100) NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
  
@@ -51,8 +52,35 @@ CREATE TABLE IF NOT EXISTS products (
   description TEXT,
   price NUMERIC(10, 2) NOT NULL,
   image_url TEXT,
+  addons JSONB,
   available BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Cupons de desconto
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id SERIAL PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  code VARCHAR(50) NOT NULL,
+  discount_type VARCHAR(20) NOT NULL DEFAULT 'percent',
+  discount_value NUMERIC(10, 2) NOT NULL,
+  min_order NUMERIC(10, 2) DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(store_id, code)
+);
+
+-- Taxas de entrega por bairro
+
+CREATE TABLE IF NOT EXISTS delivery_zones (
+  id SERIAL PRIMARY KEY,
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  neighborhood VARCHAR(100) NOT NULL,
+  fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(store_id, neighborhood)
 );
 
 -- Pedidos
@@ -64,11 +92,14 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_phone VARCHAR(30) NOT NULL,
   delivery_type VARCHAR(20) NOT NULL DEFAULT 'delivery',
   address TEXT,
+  neighborhood VARCHAR(100),
   payment_method VARCHAR(50) NOT NULL,
   payment_status VARCHAR(30) NOT NULL DEFAULT 'unpaid',
   payment_id VARCHAR(100),
   payment_url TEXT,
   change_for NUMERIC(10, 2),
+  coupon_code VARCHAR(50),
+  discount NUMERIC(10, 2) NOT NULL DEFAULT 0,
   notes TEXT,
   subtotal NUMERIC(10, 2) NOT NULL,
   delivery_fee NUMERIC(10, 2) NOT NULL DEFAULT 0,
@@ -85,7 +116,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
   product_name VARCHAR(150) NOT NULL,
   unit_price NUMERIC(10, 2) NOT NULL,
-  quantity INTEGER NOT NULL
+  quantity INTEGER NOT NULL,
+  addons JSONB
 );
 
 -- Colocando se a loja está fechada ou aberta
